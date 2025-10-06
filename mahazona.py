@@ -6,6 +6,13 @@ import argparse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
+try:
+    import google.generativeai as genai
+except ImportError:
+    print("\x1b[91mError: The 'google-generativeai' package is not installed.\x1b[0m")
+    print("Please install it by running: \x1b[32mpip install google-generativeai\x1b[0m")
+    exit(1)
+
 # --- Configuration ---
 # Whitelist of safe commands to prevent arbitrary command execution.
 WHITELISTED_COMMANDS = [
@@ -16,7 +23,7 @@ WHITELISTED_COMMANDS = [
     "whois",
     "dig",
     "curl",
-    "echo", # Added for mock API fallback
+    "echo", # useful for testing and simple outputs
 ]
 
 # Configuration file path for storing the API key
@@ -67,11 +74,13 @@ def initialize_api_key():
     key = load_api_key()
     if key:
         GEMINI_API_KEY = key
+        genai.configure(api_key=key)
         return
 
     key = os.environ.get("GEMINI_API_KEY")
     if key:
         GEMINI_API_KEY = key
+        genai.configure(api_key=key)
         return
 
     print("\x1b[91mError: Gemini API key not found.\x1b[0m")
@@ -86,54 +95,30 @@ def initialize_api_key():
 def call_gemini(prompt: str) -> Dict[str, Any]:
     """
     Sends a request to the Gemini API and returns the structured JSON response.
-    This function is a placeholder for the actual API call.
     """
-    # This is where you would integrate the 'google-generativeai' library.
-    # Ensure you have it installed: pip install google-generativeai
-    #
-    # import google.generativeai as genai
-    #
-    # if not GEMINI_API_KEY:
-    #     raise ValueError("Gemini API Key is not initialized.")
-    #
-    # genai.configure(api_key=GEMINI_API_KEY)
-    # model = genai.GenerativeModel('gemini-pro')
-    # response = model.generate_content(prompt)
-    # try:
-    #     json_text = response.text.strip().replace("```json", "").replace("```", "")
-    #     return json.loads(json_text)
-    # except (json.JSONDecodeError, AttributeError) as e:
-    #     print(f"\n[!] Error parsing Gemini response: {e}")
-    #     return {}
+    print(f"\n\x1b[34m[INFO] Sending request to Gemini...\x1b[0m")
+    try:
+        model = genai.GenerativeModel('gemini-pro')
+        response = model.generate_content(prompt)
+        
+        # Clean the response to extract the JSON part
+        # Gemini can sometimes wrap the JSON in markdown
+        json_text = response.text.strip()
+        if json_text.startswith("```json"):
+            json_text = json_text[7:]
+        if json_text.endswith("```"):
+            json_text = json_text[:-3]
+        
+        return json.loads(json_text)
+        
+    except json.JSONDecodeError:
+        print(f"\n\x1b[91m[!] Error: Gemini returned malformed JSON.\x1b[0m")
+        print(f"    Raw Response: {response.text}")
+        return {}
+    except Exception as e:
+        print(f"\n\x1b[91m[!] An error occurred while calling the Gemini API: {e}\x1b[0m")
+        return {}
 
-    # --- Mock Response for Demonstration ---
-    print(f"\n[DEBUG] Sending prompt to Gemini: {prompt[:100]}...")
-    if "scan ip 192.168.1.10" in prompt.lower():
-        return {
-          "suggested_command": ["nmap", "-sV", "-T4", "192.168.1.10"],
-          "explanation": "This command performs a service version detection scan (-sV) with aggressive timing (-T4) on the target IP.",
-          "next_steps": [
-            "Run a full port scan on the target.",
-            "Perform a vulnerability scan using Nmap scripts.",
-            "Check for common web vulnerabilities if port 80/443 is open."
-          ]
-        }
-    elif "STDOUT" in prompt:
-         return {
-            "analysis": "The scan reveals that SSH (port 22) and HTTP (port 80) are open. The web server is identified as Apache httpd 2.4.52.",
-            "next_options": [
-                "Enumerate web directories using gobuster.",
-                "Check SSH for weak credentials or known vulnerabilities.",
-                "Perform a full vulnerability scan with Nikto on the web server."
-            ]
-        }
-    else:
-        return {
-            "suggested_command": ["echo", "Gemini could not determine a command."],
-            "explanation": "The AI could not process the request. Please rephrase your query.",
-            "next_steps": []
-        }
-    # --- End Mock Response ---
 
 # --- Command Execution ---
 
@@ -246,8 +231,8 @@ def main_loop():
                         choice_index = int(choice) - 1
                         if 0 <= choice_index < len(next_options):
                             last_prompt = (
-                                "You are a helpful cybersecurity assistant for Kali Linux. "
-                                "The user wants to perform: '{next_options[choice_index]}'. "
+                                f"You are a helpful cybersecurity assistant for Kali Linux. "
+                                f"The user wants to perform: '{next_options[choice_index]}'. "
                                 "Suggest a single, safe command-line tool to run. "
                                 "Respond with a JSON object containing 'suggested_command', 'explanation', and 'next_steps'."
                             )
