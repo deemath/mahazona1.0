@@ -16,6 +16,7 @@ WHITELISTED_COMMANDS = [
     "whois",
     "dig",
     "curl",
+    "echo", # Added for mock API fallback
 ]
 
 # Configuration file path for storing the API key
@@ -273,3 +274,4 @@ if __name__ == "__main__":
     else:
         initialize_api_key()
         main_loop()
+
